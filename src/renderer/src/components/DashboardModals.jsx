@@ -1,12 +1,69 @@
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, Calendar, Shield } from 'lucide-react'
 
+// ── Función Validadora de Texto ──────────────────────────────────────────
+
+
 export default function DashboardModals({ state }) {
   const {
     showModal, setShowModal, newForm, setNewForm, handleCrear, creating,
     showUnlockModal, setShowUnlockModal, selectedAuditoria, unlockPassword,
     setUnlockPassword, handleDesbloquear, unlocking, toast
   } = state
+
+  // ── Interceptamos el evento para validar antes de crear ────────────────
+  const handleValidarYCrear = (e) => {
+    e.preventDefault() // Detenemos el envío automático del formulario
+    
+    const errorTitulo = validarTextoLogico(newForm.titulo)
+    if (errorTitulo) {
+      alert(errorTitulo) // Mostramos el error al usuario
+      return // Cancelamos la creación
+    }
+
+    // Si pasa la validación, llamamos a la función original que viene del estado
+    handleCrear(e)
+  }
+
+  const validarTextoLogico = (texto) => {
+  const t = texto.trim().toLowerCase()
+
+  // Regla 1: Longitud mínima
+  if (t.length < 5) return "El título debe tener al menos 5 caracteres."
+
+  // Regla 2: Evitar 3 caracteres idénticos seguidos (ej: "aaa", "111")
+  if (/(.)\1{2,}/.test(t)) {
+    return "El título contiene caracteres repetidos excesivos."
+  }
+
+  // Regla 3: Evitar secuencias alternadas (ej: "asdasdasd", "qwqwqw", "dadada")
+  // (Detecta si un grupo de 2 o 3 letras se repite 3 veces seguidas)
+  if (/(..|...)\1{2,}/.test(t)) {
+    return "El título parece un patrón repetitivo del teclado."
+  }
+
+  // Regla 4: Medir densidad de "teclazo"
+  // Contamos cuántas letras pertenecen al típico arrastre de dedos izquierdo (asdfqwezxc)
+  const teclasMashing = (t.match(/[asdfqwezxc]/g) || []).length;
+  // Si es una sola palabra larga (más de 8 letras) y casi toda está hecha de esas teclas...
+  if (!t.includes(' ') && t.length > 8 && (teclasMashing / t.length > 0.8)) {
+    return "El título parece contener pulsaciones al azar."
+  }
+
+  // Regla 5: Límite de longitud máxima para una sola palabra
+  // (La palabra más común larga en IT es "Telecomunicaciones" o "Infraestructura" con 15-18 letras)
+  if (!t.includes(' ') && t.length > 18) {
+    return "Escribe un título con sentido utilizando múltiples palabras y espacios."
+  }
+
+  if (/\d/.test(t)) {
+    return "El título no puede contener números, solo letras."
+  }
+
+
+  return null // El texto pasó todas las pruebas
+}
+const today = new Date().toISOString().split('T')[0]
 
   return (
     <AnimatePresence>
@@ -18,16 +75,25 @@ export default function DashboardModals({ state }) {
               <h3 style={{ fontSize: 18, fontWeight: 700 }}>Nueva Auditoría</h3>
               <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
             </div>
-            <form onSubmit={handleCrear}>
+            
+           
+            <form onSubmit={handleValidarYCrear}>
               <div style={{ marginBottom: 16 }}>
                 <label className="label">Título de la auditoría *</label>
                 <input className="input-field" placeholder="Ej: Auditoría TI - Área Sistemas Q1" value={newForm.titulo} onChange={(e) => setNewForm((p) => ({ ...p, titulo: e.target.value }))} required />
               </div>
-              <div style={{ marginBottom: 24 }}>
+             <div style={{ marginBottom: 24 }}>
                 <label className="label">Fecha programada</label>
                 <div style={{ position: 'relative' }}>
                   <Calendar size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                  <input className="input-field" style={{ paddingLeft: 36 }} type="date" value={newForm.fechaProgramada} onChange={(e) => setNewForm((p) => ({ ...p, fechaProgramada: e.target.value }))} />
+                  <input 
+                    className="input-field" 
+                    style={{ paddingLeft: 36 }} 
+                    type="date" 
+                    min={today} 
+                    value={newForm.fechaProgramada} 
+                    onChange={(e) => setNewForm((p) => ({ ...p, fechaProgramada: e.target.value }))} 
+                  />
                 </div>
               </div>
               <div style={{ marginBottom: 24 }}>

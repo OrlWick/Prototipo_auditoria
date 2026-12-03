@@ -1,5 +1,3 @@
-// src/renderer/src/components/pdf/pdfUtils.js
-
 export const secLabel = (v) => {
   if (v === 'si') return 'Sí'
   if (v === 'no') return 'No'
@@ -29,20 +27,27 @@ export const alcancesPredeterminados = [
   'Infraestructura y Redes: Servidores, firewalls, normativas de seguridad ambiental.'
 ]
 
-export const buildInventarioRows = (d3) =>
-  [
-    ['Total de equipos', d3.totalEquipos],
-    ['Tipo de equipo', d3.tipoEquipo],
-    ['Marca(s)', arrStr(d3.marcaEquipo)],
-    ['Sistema operativo', d3.sistemasOperativos || arrStr(d3.soChips)],
-    ['Memoria RAM', arrStr(d3.ram)],
-    ['Almacenamiento', arrStr(d3.discoDuro)],
-    ['Procesador', arrStr(d3.procesador)],
-    ['Año de fabricación', d3.anoFabricacion],
-    ['Tipo de red', arrStr(d3.tipoRed)],
-    ['Monitor propio', secLabel(d3.tieneMonitor)],
-    ['Estado general', d3.estadoEquipos]
-  ].filter(([, v]) => v && v !== '—')
+// ── LÓGICA MODIFICADA PARA SOPORTAR LOTES/GRUPOS DE INVENTARIO ──
+export const buildInventarioRows = (d3) => {
+  if (!d3.grupos || !Array.isArray(d3.grupos)) return []
+  
+  const rows = []
+  d3.grupos.forEach((g, i) => {
+    const p = `Lote ${i + 1}: `
+    if (g.cantidad) rows.push([`${p}Cantidad y Tipo`, `${g.cantidad}x ${g.tipoEquipo || 'No especificado'}`])
+    if (g.marcaEquipo) rows.push([`${p}Marca`, arrStr(g.marcaEquipo)])
+    
+    // Combinamos el SO principal con la subversión
+    const soText = g.sistemasOperativos ? `${g.soChips} (${g.sistemasOperativos})` : g.soChips
+    if (soText) rows.push([`${p}Sistema Operativo`, soText])
+    
+    if (g.procesador) rows.push([`${p}Procesador / RAM`, `${arrStr(g.procesador)} | ${arrStr(g.ram)}`])
+    if (g.discoDuro) rows.push([`${p}Almacenamiento`, arrStr(g.discoDuro)])
+    if (g.estadoEquipos) rows.push([`${p}Estado`, g.estadoEquipos])
+  })
+  
+  return rows.filter(([, v]) => v && v !== '—')
+}
 
 export const buildResumen = (alto, medio, muyAlto, enCumplimiento, totalAreas) => {
   const conVerbo = (n, texto) => `${n} ${n === 1 ? 'tiene' : 'tienen'} ${texto}`
@@ -52,4 +57,23 @@ export const buildResumen = (alto, medio, muyAlto, enCumplimiento, totalAreas) =
   if (muyAlto > 0) parts.push(`${muyAlto} en estado crítico`)
   const cola = parts.length ? `, ${parts.join(', ')}` : ''
   return `De ${totalAreas} áreas evaluadas, ${enCumplimiento} están en cumplimiento normativo${cola}.`
+}
+
+// Añadir al final de pdfUtils.js
+
+export const buildSoftwareRows = (d5) => {
+  if (!d5 || Object.keys(d5).length === 0) return []
+
+  return [
+    ['Lector y Editor de PDF', d5.pdf],
+    ['Compresor de archivos', d5.compresor],
+    ['Ofimática', d5.ofimatica],
+    ['Antivirus', d5.antivirus],
+    ['VPN', d5.vpn],
+    ['Navegadores', arrStr(d5.navegadores)],
+    ['Mensajería y reuniones', arrStr(d5.mensajeria)],
+    ['Nube y respaldo', arrStr(d5.nube)],
+    ['Asistencia remota', arrStr(d5.remota)],
+    ['¿Licencias válidas en todo?', secLabel(d5.licenciasValidas)]
+  ].filter(([, v]) => v && v !== '—' && v !== 'No especificado')
 }

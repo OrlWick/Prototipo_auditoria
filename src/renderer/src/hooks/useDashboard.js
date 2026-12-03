@@ -1,201 +1,158 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuthStore, useAuditoriaStore } from '../store/useStore'
 
 export function useDashboard(onIniciarWizard) {
+  // Extraemos datos y funciones de Zustand (Supabase)
   const { user, logout } = useAuthStore()
-  const { setAuditoriaActual } = useAuditoriaStore()
-  const isAdmin = user?.rol === 'admin'
+  const { cargarAuditorias, crearAuditoria, eliminarAuditoria, cargarAuditoriaPorId } = useAuditoriaStore()
 
-  const [tab, setTab] = useState('lista')
-  const [auditorias, setAuditorias] = useState([])
-  const [loading, setLoading] = useState(false)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [auditorFilter, setAuditorFilter] = useState('all')
-  const [auditores, setAuditores] = useState([])
-
-  const [metricas, setMetricas] = useState(null)
-  const [loadingMetricas, setLoadingMetricas] = useState(false)
-
+  // Estados de UI y Modales
+  const [tab, setTab] = useState('inicio') // 'inicio', 'reportes', 'continuar'
   const [showModal, setShowModal] = useState(false)
   const [newForm, setNewForm] = useState({ titulo: '', fechaProgramada: '', password: '' })
   const [creating, setCreating] = useState(false)
   const [toast, setToast] = useState(null)
 
+  // Estados de Datos
+  const [auditorias, setAuditorias] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [searchTerm, setSearchTerm] = useState('')
+
+  // Variables para Admin y Reportes
+  const isAdmin = user?.rol === 'admin'
+  const [auditorFilter, setAuditorFilter] = useState('all')
+  const [auditores, setAuditores] = useState([])
+  const [metricas, setMetricas] = useState({})
+  const [loadingMetricas, setLoadingMetricas] = useState(false)
+
+  // Estados para Modal de Desbloqueo (Mantenemos la estructura para que la UI no rompa)
   const [showUnlockModal, setShowUnlockModal] = useState(false)
   const [selectedAuditoria, setSelectedAuditoria] = useState(null)
   const [unlockPassword, setUnlockPassword] = useState('')
   const [unlocking, setUnlocking] = useState(false)
 
-  const showToast = useCallback((msg, type = 'success') => {
-    setToast({ msg, type })
-    setTimeout(() => setToast(null), 3000)
+  // 1. Cargar datos al iniciar
+  useEffect(() => {
+    fetchAuditorias()
   }, [])
 
-  const cargarAuditores = async () => {
-    if (!isAdmin) return
-    try {
-      const list = await window.api.listarUsuarios()
-      setAuditores(list || [])
-    } catch (_) {}
-  }
-
-  const cargarMetricas = async () => {
-    setLoadingMetricas(true)
-    try {
-      const targetId = isAdmin && auditorFilter !== 'all' ? Number(auditorFilter) : user.id
-      const res = await window.api.getMetricasGlobales(targetId, isAdmin && auditorFilter === 'all')
-      setMetricas(res)
-    } catch (error) {
-      console.error(error)
-      setMetricas(null)
-    } finally {
-      setLoadingMetricas(false)
-    }
-  }
-
-  const cargarAuditorias = async () => {
+  const fetchAuditorias = async () => {
     setLoading(true)
-    try {
-      const targetId = isAdmin && auditorFilter !== 'all' ? Number(auditorFilter) : user.id
-      const list = await window.api.listarAuditorias(targetId, isAdmin && auditorFilter === 'all')
-      setAuditorias(list || [])
-    } catch (error) {
-      showToast('Error cargando auditorías', 'error')
-    } finally {
-      setLoading(false)
+    const res = await cargarAuditorias()
+    if (res.success) {
+      setAuditorias(res.data)
     }
+    setLoading(false)
   }
 
-  useEffect(() => {
-    Promise.all([cargarAuditorias(), cargarMetricas(), cargarAuditores()])
-  }, [auditorFilter])
+  // 2. Filtrado en memoria
+  const auditoriasFiltradas = auditorias.filter(a => {
+    const matchSearch = a.titulo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      a.organizacion?.toLowerCase().includes(searchTerm.toLowerCase())
+    // Agrega filtro por auditor si es admin (en el futuro)
+    return matchSearch
+  })
 
-  const handleExportarCsv = async () => {
-    try {
-      const targetId = isAdmin && auditorFilter !== 'all' ? Number(auditorFilter) : user.id
-      const savedPath = await window.api.exportarCsv(targetId, isAdmin && auditorFilter === 'all')
-      if (savedPath) showToast(`Inventario exportado a: ${savedPath.split('\\').pop()}`)
-    } catch (e) {
-      showToast('Error exportando CSV', 'error')
-    }
+  const borradores = auditoriasFiltradas.filter(a => a.estado !== 'completada')
+  const completadas = auditoriasFiltradas.filter(a => a.estado === 'completada')
+
+  const showToast = (msg, type = 'success') => {
+    setToast({ msg, type })
+    setTimeout(() => setToast(null), 3000)
   }
 
-  const handleExportarExcel = async () => {
-    try {
-      const targetId = isAdmin && auditorFilter !== 'all' ? Number(auditorFilter) : user.id
-      const savedPath = await window.api.exportarExcel(targetId, isAdmin && auditorFilter === 'all')
-      if (savedPath) showToast(`Inventario exportado a: ${savedPath.split('\\').pop()}`)
-    } catch (e) {
-      showToast('Error exportando Excel', 'error')
-    }
-  }
-
+  // 3. Crear Auditoría
   const handleCrear = async (e) => {
-    e.preventDefault()
-    if (!newForm.titulo.trim() || !newForm.password.trim()) {
-      showToast('El título y la contraseña son obligatorios', 'error')
-      return
-    }
+    if (e) e.preventDefault()
     setCreating(true)
-    try {
-      const res = await window.api.crearAuditoria(
-        user.id,
-        newForm.titulo,
-        newForm.fechaProgramada,
-        newForm.password
-      )
-      if (res.success) {
-        setShowModal(false)
-        setNewForm({ titulo: '', fechaProgramada: '', password: '' })
-        await cargarAuditorias()
-        showToast('Auditoría creada y protegida con éxito.')
-      } else {
-        showToast(res.error || 'Error creando auditoría', 'error')
-      }
-    } catch (error) {
-      showToast('Error creando auditoría', 'error')
-    } finally {
-      setCreating(false)
+
+    // Pasamos el título, la fecha y el password a la base de datos
+    const res = await crearAuditoria(newForm.titulo, newForm.fechaProgramada, newForm.password)
+
+    setCreating(false)
+    if (res.success) {
+      setShowModal(false)
+      setNewForm({ titulo: '', fechaProgramada: '', password: '' })
+      onIniciarWizard(res.data.id)
+    } else {
+      showToast('Error al crear auditoría: ' + res.error, 'error')
     }
   }
 
-  const handleEliminar = async (id) => {
-    if (!confirm('¿Eliminar esta auditoría y todos sus datos?')) return
-    try {
-      await window.api.eliminarAuditoria(id)
-      await cargarAuditorias()
-      showToast('Auditoría eliminada', 'error')
-    } catch (error) {
-      showToast('Error eliminando auditoría', 'error')
+  // Continuar Auditoría
+  const handleIntentarContinuar = async (param) => {
+    const id = param?.id || param;
+
+    // Buscamos la auditoría en la lista local para ver si tiene contraseña
+    const auditoria = auditorias.find(a => a.id === id);
+
+    if (auditoria && auditoria.password_hash) {
+      // Si tiene contraseña registrada, abrimos tu modal y detenemos el flujo
+      setSelectedAuditoria(auditoria);
+      setShowUnlockModal(true);
+      return;
+    }
+
+    // Si NO tiene contraseña, cargamos directo
+    const res = await cargarAuditoriaPorId(id)
+    if (res.success) {
+      onIniciarWizard(id)
+    } else {
+      showToast('Error al cargar auditoría desde la nube', 'error')
     }
   }
 
-  const handleIntentarContinuar = (a) => {
-    setSelectedAuditoria(a)
-    setUnlockPassword('')
-    setShowUnlockModal(true)
+
+
+  // 5. Eliminar Auditoría
+  const handleEliminar = async (e, param) => {
+    if (e && e.stopPropagation) e.stopPropagation()
+
+    // Extraemos el ID del segundo parámetro
+    const id = param?.id || param;
+
+    const res = await eliminarAuditoria(id)
+    if (res.success) {
+      setAuditorias(prev => prev.filter(a => a.id !== id))
+      showToast('Auditoría eliminada de Supabase')
+    } else {
+      showToast('Error al eliminar: ' + res.error, 'error')
+    }
   }
+
+  // Funciones pendientes de migrar a la nube
+  const handleExportarCsv = () => showToast('Exportación CSV en desarrollo para la nube', 'error')
+  const handleExportarExcel = () => showToast('Exportación Excel en desarrollo para la nube', 'error')
 
   const handleDesbloquear = async (e) => {
     e.preventDefault()
     setUnlocking(true)
-    try {
-      const res = await window.api.verificarPasswordAuditoria(selectedAuditoria.id, unlockPassword)
+
+    // Comparamos la contraseña (por ahora en texto plano como se está guardando)
+    if (unlockPassword === selectedAuditoria.password_hash) {
+      const res = await cargarAuditoriaPorId(selectedAuditoria.id)
+      setUnlocking(false)
+
       if (res.success) {
         setShowUnlockModal(false)
-        setAuditoriaActual(selectedAuditoria)
-        if (onIniciarWizard) onIniciarWizard(selectedAuditoria.id)
+        setUnlockPassword('')
+        onIniciarWizard(selectedAuditoria.id)
       } else {
-        showToast('Contraseña incorrecta', 'error')
+        showToast('Error de conexión con la nube', 'error')
       }
-    } catch (error) {
-      showToast('Error al verificar contraseña', 'error')
-    } finally {
+    } else {
       setUnlocking(false)
+      showToast('Contraseña incorrecta', 'error')
     }
   }
-
-  const filtradas = useMemo(
-    () => auditorias.filter((a) => a.titulo.toLowerCase().includes(searchTerm.toLowerCase())),
-    [auditorias, searchTerm]
-  )
-  const borradores = useMemo(() => filtradas.filter((a) => a.estado === 'borrador'), [filtradas])
-  const completadas = useMemo(() => filtradas.filter((a) => a.estado === 'completada'), [filtradas])
-
+  // Retornamos exactamente lo que DashboardPage espera pasarle a los componentes visuales
   return {
-    user,
-    logout,
-    isAdmin,
-    tab,
-    setTab,
-    loading,
-    searchTerm,
-    setSearchTerm,
-    auditorFilter,
-    setAuditorFilter,
-    auditores,
-    metricas,
-    loadingMetricas,
-    showModal,
-    setShowModal,
-    newForm,
-    setNewForm,
-    creating,
-    toast,
-    showUnlockModal,
-    setShowUnlockModal,
-    selectedAuditoria,
-    unlockPassword,
-    setUnlockPassword,
-    unlocking,
-    handleExportarCsv,
-    handleExportarExcel,
-    handleCrear,
-    handleEliminar,
-    handleIntentarContinuar,
-    handleDesbloquear,
-    borradores,
-    completadas,
-    auditorias
+    user, isAdmin, tab, setTab, logout,
+    showModal, setShowModal, newForm, setNewForm, creating, handleCrear,
+    loading, borradores, completadas, auditorias,
+    searchTerm, setSearchTerm, auditorFilter, setAuditorFilter, auditores,
+    handleIntentarContinuar, handleEliminar,
+    showUnlockModal, setShowUnlockModal, selectedAuditoria, unlockPassword, setUnlockPassword, handleDesbloquear, unlocking,
+    handleExportarCsv, handleExportarExcel, metricas, loadingMetricas, toast
   }
 }

@@ -7,7 +7,7 @@ import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { evaluarAuditoria } from '../config/reglasAuditoria'
 import { InformePDF } from './pdf/InformePdf'
-import { capitalize, riskColorFor, buildInventarioRows, buildResumen, arrStr } from './pdf/pdfUtils'
+import { capitalize, riskColorFor, buildInventarioRows, buildSoftwareRows, buildResumen, arrStr } from './pdf/pdfUtils'
 
 export default function PdfPreview({
   onVolver,
@@ -15,7 +15,8 @@ export default function PdfPreview({
   auditoriaId,
   esSoloLectura = false
 }) {
-  const { datosWizard, auditoriaActual, cargarDesdeDB } = useAuditoriaStore()
+  const { datosWizard, auditoriaActual, cargarAuditoriaPorId, guardarEnNube } = useAuditoriaStore()
+  const [guardandoNube, setGuardandoNube] = useState(false) // Nuevo estado
   const { user } = useAuthStore()
   const [cargando, setCargando] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -24,9 +25,9 @@ export default function PdfPreview({
   useEffect(() => {
     if (esSoloLectura && auditoriaId) {
       setCargando(true)
-      cargarDesdeDB(auditoriaId).finally(() => setCargando(false))
+      cargarAuditoriaPorId(auditoriaId).finally(() => setCargando(false))
     }
-  }, [auditoriaId, esSoloLectura, cargarDesdeDB])
+  }, [auditoriaId, esSoloLectura, cargarAuditoriaPorId])
 
   if (esSoloLectura && cargando) {
     return (
@@ -58,6 +59,7 @@ export default function PdfPreview({
   const d1 = datosWizard[1] || {}
   const d2 = datosWizard[2] || {}
   const d3 = datosWizard[3] || {}
+  const d5 = datosWizard[5] || {}
   const d8 = datosWizard[8] || {}
 
   const objetivos = d2.objetivos || []
@@ -74,6 +76,7 @@ export default function PdfPreview({
   const totalAreas = resultados.length
 
   const invRows = buildInventarioRows(d3)
+  const softRows = buildSoftwareRows(d5) 
   const nivelGlobal = muyAlto > 0 ? 'Crítico' : alto > 0 ? 'Alto' : medio > 0 ? 'Medio' : 'Alto cumplimiento'
   
   const fechaPresentacion = capitalize(format(new Date(), "EEEE, d 'de' MMMM 'de' yyyy", { locale: es }))
@@ -113,7 +116,7 @@ export default function PdfPreview({
       }))
 
       const datosParaWord = {
-        titulo: auditoriaActual?.titulo || 'Informe de Auditoría TI',
+        titulo: auditoriaActual?.titulo || 'Informe de Auditoría Informática',
         fecha: fechaPresentacion,
         fechaInicio: fechaInicio, 
         organizacion: organizacion,
@@ -132,13 +135,21 @@ export default function PdfPreview({
         objetivos: objetivosFormateados,
         resultadosPorArea: resultados.map(r => ({
            nombre: r.nombre,
-           estado: r.conforme ? 'Conforme' : 'No conforme',
+           estado: r.conforme ? 'Conforme' : 'No Conforme',
            riesgo: r.riesgo,
            resultadoGeneral: r.resultadoGeneral
         })),
         muyAlto, alto, medio, enCumplimiento, totalAreas,
         resumenRiesgos: `${alto} tienen violaciones de riesgo alto y ${muyAlto} están en estado crítico`,
-        hallazgos: hallazgos.map(h => ({ ...h, organizacion: organizacion }))
+        hallazgos: hallazgos.map(h => ({
+            ...h,
+            organizacion: organizacion,
+            // Protegemos todos los campos del hallazgo contra valores vacíos
+            problema: h.problema || 'Problema no especificado.',
+            criterio: h.criterio || 'Criterio no especificado.',
+            efecto: h.efecto || 'Efecto no especificado.',
+            recomendacion: h.recomendacion || 'Sin recomendación específica registrada.'
+        }))
       }
 
       const result = await window.api.generarWordEditable(datosParaWord)
@@ -154,6 +165,24 @@ export default function PdfPreview({
       alert('Hubo un error al comunicarse con el sistema de archivos.')
     } finally {
       setDownloading(false)
+    }
+  }
+
+
+  const handleGuardarNube = async () => {
+    setGuardandoNube(true)
+    
+    // Usamos el título que ingresó el usuario, o un valor por defecto
+    const titulo = auditoriaActual?.titulo || d1.organizacion || 'Auditoría Nueva'
+    
+    const resultado = await guardarEnNube(titulo)
+    
+    setGuardandoNube(false)
+
+    if (resultado.success) {
+      alert('¡Auditoría guardada exitosamente en la nube de Supabase!')
+    } else {
+      alert(`Hubo un error al guardar: ${resultado.error}`)
     }
   }
 
@@ -194,6 +223,20 @@ export default function PdfPreview({
         
         <div style={{ flex: 1 }} />
 
+        {/* ── NUEVO BOTÓN PARA GUARDAR EN SUPABASE ── */}
+        {!esSoloLectura && (
+          <button 
+            className="btn-primary" 
+            onClick={handleGuardarNube} 
+            disabled={guardandoNube || downloading} 
+            style={{ display: 'flex', alignItems: 'center', gap: 8, backgroundColor: '#16a34a', color: 'white', border: 'none', marginRight: 12 }}
+          >
+            <Shield size={15} />
+            {guardandoNube ? 'Guardando...' : 'Guardar en la Nube'}
+          </button>
+        )}
+
+      
         {/* Botones de Exportación */}
         <button className="btn-secondary" onClick={handleDownloadWord} disabled={downloading} style={{ display: 'flex', alignItems: 'center', gap: 8, backgroundColor: '#2563eb', color: 'white', border: 'none' }}>
           <FileText size={15} />
@@ -210,7 +253,7 @@ export default function PdfPreview({
         </button>
       </div>
 
-      {/* Contenido HTML de la Vista Previa (Idéntico a tu original) */}
+      {/*Contenido HTML de la Vista Previa*/}
       <div style={{ flex: 1, overflow: 'auto' }}>
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} style={{ maxWidth: 980, margin: '0 auto', padding: '28px 24px 48px', display: 'grid', gap: 18 }}>
           
@@ -233,8 +276,7 @@ export default function PdfPreview({
             </div>
           </motion.div>
 
-          {/* ... resto del JSX se mantiene igual, no es necesario cambiar la lógica visual */}
-          {/* Mapa de actividades */}
+                {/* Mapa de actividades */}
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: 0.1 }} style={{ ...cardStyle, overflow: 'auto' }}>
             <div style={cardTitleStyle}>Mapa de actividades</div>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 720 }}>
@@ -248,14 +290,76 @@ export default function PdfPreview({
               <tbody>
                 {resultados.map((a) => (
                   <tr key={a.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                    <td style={{ ...tdStyle, fontWeight: 700 }}>{a.nombre}</td>
-                    <td style={tdStyle}><span style={{ color: a.conforme ? '#16a34a' : '#dc2626', fontWeight: 700 }}>{a.conforme ? 'Conforme' : 'No conforme'}</span></td>
-                    <td style={tdStyle}><span style={{ color: riskColorFor(a.riesgo), fontWeight: 700 }}>{a.riesgo}</span></td>
-                    <td style={tdStyle}>{a.resultadoGeneral}</td>
+                    <td style={{ ...tdStyle, fontWeight: 700, color: '#000' }}>{a.nombre}</td>
+                    <td style={tdStyle}>
+                      <span style={{ color: a.conforme ? '#16a34a' : '#dc2626', fontWeight: 700 }}>
+                        {a.conforme ? 'Conforme' : 'No conforme'}
+                      </span>
+                    </td>
+                    <td style={tdStyle}>
+                      <span style={{ color: riskColorFor(a.riesgo), fontWeight: 700 }}>
+                        {/* Capitalizamos la primera letra de cada palabra del riesgo */}
+                        {a.riesgo ? a.riesgo.split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ') : ''}
+                      </span>
+                    </td>
+                    <td style={{ ...tdStyle, color: '#000' }}>{a.resultadoGeneral}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </motion.div>
+
+         {/* Métricas, Inventario y Software */}
+          <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: 0.15 }} style={cardStyle}>
+            
+            {/* Tabla de Inventario */}
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#1d3a6b', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10 }}>Inventario de equipo en uso</div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th style={{ background: '#1d3a6b', color: '#fff', padding: '9px 12px', textAlign: 'left', fontSize: 12, width: '40%' }}>Descripción</th>
+                  <th style={{ background: '#1d3a6b', color: '#fff', padding: '9px 12px', textAlign: 'left', fontSize: 12 }}>Valor</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invRows.length > 0 ? (
+                  invRows.map(([k, v]) => (
+                    <tr key={k} style={{ borderBottom: '1px solid #000' }}>
+                      <td style={{ ...tdStyle, fontWeight: 700, color: '#000' }}>{k}</td>
+                      <td style={{ ...tdStyle, color: '#000' }}>{v}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr><td style={tdStyle} colSpan={2}>No se registró inventario.</td></tr>
+                )}
+              </tbody>
+            </table>
+
+            {/* Nueva Tabla de Software */}
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#1d3a6b', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10, marginTop: 24 }}>
+              Software Instalado en equipos de uso
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th style={{ background: '#1d3a6b', color: '#Fff', padding: '9px 12px', textAlign: 'left', fontSize: 12, width: '40%' }}>Categoría</th>
+                  <th style={{ background: '#1d3a6b', color: '#Fff', padding: '9px 12px', textAlign: 'left', fontSize: 12 }}>Programa(s)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {softRows.length > 0 ? (
+                  softRows.map(([k, v]) => (
+                    <tr key={k} style={{ borderBottom: '1px solid #000' }}>
+                      <td style={{ ...tdStyle, fontWeight: 700, color: '#000' }}>{k}</td>
+                      <td style={{ ...tdStyle, color: '#000' }}>{v}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr><td style={{ ...tdStyle, color: '#000' }} colSpan={2}>No se registró software.</td></tr>
+                )}
+              </tbody>
+            </table>
+
           </motion.div>
 
           {/* Métricas */}
@@ -272,27 +376,7 @@ export default function PdfPreview({
             <div style={{ background: '#f0f7ff', borderLeft: '4px solid #4f8ef7', borderRadius: 8, padding: '12px 16px', fontSize: 13, color: '#000', lineHeight: 1.7, marginBottom: 20 }}>
               {buildResumen(alto, medio, muyAlto, enCumplimiento, totalAreas)}
             </div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#1d3a6b', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 10 }}>Inventario de equipo en uso</div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead>
-                <tr>
-                  <th style={{ background: '#1d3a6b', color: '#fff', padding: '9px 12px', textAlign: 'left', fontSize: 12, width: '40%' }}>Descripción</th>
-                  <th style={{ background: '#1d3a6b', color: '#fff', padding: '9px 12px', textAlign: 'left', fontSize: 12 }}>Valor</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invRows.length > 0 ? (
-                  invRows.map(([k, v]) => (
-                    <tr key={k} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                      <td style={{ ...tdStyle, fontWeight: 700 }}>{k}</td>
-                      <td style={tdStyle}>{v}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr><td style={tdStyle} colSpan={2}>No se registró inventario.</td></tr>
-                )}
-              </tbody>
-            </table>
+            
           </motion.div>
 
           {/* Hallazgos */}

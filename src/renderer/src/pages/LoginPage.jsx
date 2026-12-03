@@ -5,7 +5,7 @@ import { useAuthStore } from '../store/useStore'
 import NetworkBackground from '../components/NetworkBackground'
 import CintilloAuditoria from '../components/CintilloAuditoria'
 
-const FEATURES = ['Cumplimiento ISO 27001', 'Inventario de equipos TI', 'Reportes inteligentes']
+const FEATURES = ['Cumplimiento ISO 27001', 'Inventario de equipos', 'Reportes Automatizados']
 
 function useTypewriter(text, speed = 60) {
   const [displayed, setDisplayed] = useState('')
@@ -34,7 +34,9 @@ export default function LoginPage({ onLogin }) {
   const [showPass, setShowPass] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const setUser = useAuthStore((s) => s.setUser)
+  
+  // Extraemos la nueva función login desde tu store de Zustand
+  const login = useAuthStore((s) => s.login)
   const tagline = useTypewriter('Auditoría informática inteligente')
 
   const handleLogin = async (e) => {
@@ -45,14 +47,18 @@ export default function LoginPage({ onLogin }) {
     }
     setLoading(true)
     setError('')
+    
     try {
-      const res = await window.api.login(form.email, form.password)
-      if (res.success) {
-        setUser(res.user)
-        onLogin()
-      } else setError(res.error || 'Error desconocido')
+      // Llamamos directamente a Supabase a través del store
+      await login(form.email, form.password)
+      
+      // Si la promesa se resuelve sin arrojar error, el login fue exitoso.
+      // Zustand ya guardó al usuario, así que solo avisamos a la app para cambiar de pantalla.
+      onLogin()
     } catch (err) {
-      setError('Error de conexión. Intenta nuevamente.')
+      console.error('Error en login:', err.message)
+      // Supabase suele arrojar 'Invalid login credentials' cuando los datos no coinciden
+      setError('Correo o contraseña incorrectos.')
     } finally {
       setLoading(false)
     }
@@ -484,7 +490,7 @@ export default function LoginPage({ onLogin }) {
               </button>
             </form>
 
-            {/* Demo hint */}
+            {/* Hint Demo actualizado (puedes borrarlo o dejarlo temporalmente como guía) */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -500,9 +506,7 @@ export default function LoginPage({ onLogin }) {
                 color: 'var(--text-muted)'
               }}
             >
-              Demo:{' '}
-              <span style={{ color: 'var(--accent)', fontWeight: 600 }}>admin@audittech.com</span> /{' '}
-              <span style={{ color: 'var(--text-secondary)' }}>admin123</span>
+              Demo: <span style={{ color: 'var(--accent)', fontWeight: 600 }}>admin@audittech.com | admin123</span>
             </motion.div>
           </motion.div>
         </motion.div>

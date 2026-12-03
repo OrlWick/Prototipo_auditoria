@@ -1,13 +1,23 @@
 import React from 'react'
-import { Document, Page, Text, View } from '@react-pdf/renderer'
+import { Document, Page, Text, View, Image } from '@react-pdf/renderer'
 import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { pdfStyles } from './pdfStyles'
 import { 
   capitalize, riskColorFor, objetivoGeneral, alcancesPredeterminados, 
-  buildInventarioRows, buildResumen 
+  buildInventarioRows, buildSoftwareRows, buildResumen 
 } from './pdfUtils'
 import { evaluarAuditoria } from '../../config/reglasAuditoria'
+
+// Utilidad para capitalizar los niveles de riesgo
+const formatRisk = (r) => r ? r.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ') : ''
+
+const formatImagePath = (path) => {
+  if (!path) return ''
+  const normalized = path.replace(/\\/g, '/') // Cambia barras invertidas por barras normales
+  return normalized.startsWith('file://') ? normalized : `file:///${normalized.replace(/^\//, '')}`
+}
+
 
 function Footer({ now }) {
   return (
@@ -41,7 +51,10 @@ export function InformePDF({ datos, auditoria, auditorNombre }) {
   const d1 = datos[1] || {}
   const d2 = datos[2] || {}
   const d3 = datos[3] || {}
+  const d4 = datos[4] || {} 
+  const d5 = datos[5] || {}
   const d8 = datos[8] || {}
+  
   const objetivos = d2.objetivos || []
 
   const evaluacion = evaluarAuditoria(datos)
@@ -56,10 +69,31 @@ export function InformePDF({ datos, auditoria, auditorNombre }) {
   const totalAreas = resultadosPorArea.length
 
   const invRows = buildInventarioRows(d3)
+  const softRows = buildSoftwareRows(d5)
   const now = format(new Date(), "dd/MM/yyyy 'a las' HH:mm", { locale: es })
   const fechaInicio = auditoria?.fecha_inicio ? format(new Date(auditoria.fecha_inicio), "d 'de' MMMM 'del' yyyy", { locale: es }) : d1.fechaProgramada ? format(new Date(d1.fechaProgramada), "d 'de' MMMM 'del' yyyy", { locale: es }) : 'No disponible'
   const fechaPresentacion = capitalize(format(new Date(), "EEEE, d 'de' MMMM 'de' yyyy", { locale: es }))
   const organizacion = d1.organizacion || auditoria?.organizacion || '—'
+
+  // Agrupación de daños (Sección 4) en un formato lineal fácil de mapear en el PDF
+  const equiposDanados = []
+  if (d4.danosPorGrupo) {
+    Object.keys(d4.danosPorGrupo).forEach(loteIdx => {
+      const lote = d4.danosPorGrupo[loteIdx]
+      if (lote && lote.equipos) {
+        lote.equipos.forEach((eq, eqIdx) => {
+          if (eq.descripcion || eq.fotoPath) {
+            equiposDanados.push({
+              loteName: `Lote ${parseInt(loteIdx) + 1}`,
+              eqNum: eqIdx + 1,
+              descripcion: eq.descripcion,
+              fotoPath: eq.fotoPath
+            })
+          }
+        })
+      }
+    })
+  }
 
   const findingPages = []
   for (let i = 0; i < hallazgos.length; i += 2) findingPages.push(hallazgos.slice(i, i + 2))
@@ -101,7 +135,10 @@ export function InformePDF({ datos, auditoria, auditorNombre }) {
             <View key={a.id} style={[pdfStyles.tableRow, i === resultadosPorArea.length - 1 && { borderBottomWidth: 0 }]}>
               <Text style={[pdfStyles.tableCell, { width: '24%', fontFamily: 'Helvetica-Bold' }]}>{a.nombre}</Text>
               <Text style={[pdfStyles.tableCell, { width: '17%', color: a.conforme ? '#16a34a' : '#dc2626', fontFamily: 'Helvetica-Bold' }]}>{a.conforme ? 'Conforme' : 'No conforme'}</Text>
-              <Text style={[pdfStyles.tableCell, { width: '16%', color: riskColorFor(a.riesgo), fontFamily: 'Helvetica-Bold' }]}>{a.riesgo}</Text>
+              
+              {/* Aquí aplicamos la capitalización del Riesgo para el PDF */}
+              <Text style={[pdfStyles.tableCell, { width: '16%', color: riskColorFor(a.riesgo), fontFamily: 'Helvetica-Bold' }]}>{formatRisk(a.riesgo)}</Text>
+              
               <Text style={[pdfStyles.tableCell, { width: '43%' }]}>{a.resultadoGeneral}</Text>
             </View>
           ))}
@@ -122,12 +159,22 @@ export function InformePDF({ datos, auditoria, auditorNombre }) {
         <Text style={pdfStyles.sectionTitle}>INVENTARIO DE EQUIPO EN USO</Text>
         {invRows.length > 0 ? (
           <View style={pdfStyles.table}>
-            <View style={pdfStyles.tableRowHeader}><Text style={[pdfStyles.tableCellHeader, { width: '40%' }]}>Descripción</Text><Text style={[pdfStyles.tableCellHeader, { width: '60%' }]}>Valor</Text></View>
+            <View style={pdfStyles.tableRowHeader}><Text style={[pdfStyles.tableCellHeader, { width: '30%' }]}>Descripción</Text><Text style={[pdfStyles.tableCellHeader, { width: '70%' }]}>Valor</Text></View>
             {invRows.map(([k, v], i) => (
-              <View key={i} style={[pdfStyles.tableRow, i === invRows.length - 1 && { borderBottomWidth: 0 }]}><Text style={[pdfStyles.tableCell, { width: '40%', fontFamily: 'Helvetica-Bold' }]}>{k}</Text><Text style={[pdfStyles.tableCell, { width: '60%' }]}>{v}</Text></View>
+              <View key={i} style={[pdfStyles.tableRow, i === invRows.length - 1 && { borderBottomWidth: 0 }]}><Text style={[pdfStyles.tableCell, { width: '30%', fontFamily: 'Helvetica-Bold' }]}>{k}</Text><Text style={[pdfStyles.tableCell, { width: '70%' }]}>{v}</Text></View>
             ))}
           </View>
         ) : (<Text style={pdfStyles.textBlock}>No se registró inventario de equipos.</Text>)}
+
+        <Text style={pdfStyles.sectionTitle}>SOFTWARE INSTALADO EN EQUIPOS DE USO</Text>
+        {softRows.length > 0 ? (
+          <View style={pdfStyles.table}>
+            <View style={pdfStyles.tableRowHeader}><Text style={[pdfStyles.tableCellHeader, { width: '40%' }]}>Categoría</Text><Text style={[pdfStyles.tableCellHeader, { width: '60%' }]}>Programa(s)</Text></View>
+            {softRows.map(([k, v], i) => (
+              <View key={i} style={[pdfStyles.tableRow, i === softRows.length - 1 && { borderBottomWidth: 0 }]}><Text style={[pdfStyles.tableCell, { width: '40%', fontFamily: 'Helvetica-Bold' }]}>{k}</Text><Text style={[pdfStyles.tableCell, { width: '60%' }]}>{v}</Text></View>
+            ))}
+          </View>
+        ) : (<Text style={pdfStyles.textBlock}>No se registró software.</Text>)}
         
         <Text style={pdfStyles.sectionTitleDark}>HALLAZGOS ENCONTRADOS</Text>
         <Text style={pdfStyles.textBlock}>{hallazgos.length > 0 ? `Se identificaron ${hallazgos.length} hallazgo(s) de seguridad en las áreas evaluadas. A continuación se detallan el problema, criterio, efecto y recomendación de cada uno.` : 'No se detectaron hallazgos de seguridad en las áreas evaluadas.'}</Text>
@@ -145,6 +192,29 @@ export function InformePDF({ datos, auditoria, auditorNombre }) {
         ))
       ) : (
         <Page size="A4" style={pdfStyles.page}><Text style={pdfStyles.sectionTitle}>HALLAZGOS ENCONTRADOS</Text><Text style={pdfStyles.textBlock}>No se detectaron hallazgos de seguridad en esta auditoría.</Text><Footer now={now} /></Page>
+      )}
+
+      {/* ═══ PÁGINA: EVIDENCIA FÍSICA (Si existen daños) ═══ */}
+      {equiposDanados.length > 0 && (
+        <Page size="A4" style={pdfStyles.page}>
+          <Text style={pdfStyles.sectionTitle}>EVIDENCIA DE ESTADO FÍSICO (DAÑOS)</Text>
+          {equiposDanados.map((eq, i) => (
+            <View key={i} style={pdfStyles.damageBlock} wrap={false}>
+              <View style={pdfStyles.damageHeader}>
+                <Text style={pdfStyles.damageTitle}>{eq.loteName} - Equipo #{eq.eqNum}</Text>
+              </View>
+              <View style={pdfStyles.damageContent}>
+                <View style={pdfStyles.damageTextContainer}>
+                  <Text style={pdfStyles.findingFieldLabel}>Descripción del daño:</Text>
+                  <Text style={pdfStyles.findingFieldValue}>{eq.descripcion || 'Sin descripción.'}</Text>
+                </View>
+                {/* Renderizado de la imagen subida desde Electron */}
+                {eq.fotoPath && <Image src={formatImagePath(eq.fotoPath)} style={pdfStyles.damageImage} />}
+              </View>
+            </View>
+          ))}
+          <Footer now={now} />
+        </Page>
       )}
 
       {/* ═══ PÁGINA: CONCLUSIONES ═══ */}
@@ -166,4 +236,3 @@ export function InformePDF({ datos, auditoria, auditorNombre }) {
     </Document>
   )
 }
-

@@ -26,29 +26,39 @@ const SECCIONES = [
 // eslint-disable-next-line react/prop-types
 export default function WizardPage({ auditoriaId, onVolver }) {
   const {
-    seccionActual, setSeccionActual, datosWizard, guardarYAvanzar, cargarDesdeDB, isLoading, auditoriaActual
+    seccionActual, setSeccionActual, datosWizard, guardarYAvanzar, cargarAuditoriaPorId, isLoading, auditoriaActual
   } = useAuditoriaStore()
-  
+
   const [direction, setDirection] = useState(1)
   const [showPdf, setShowPdf] = useState(false)
   const [saving, setSaving] = useState(false)
   const [historial, setHistorial] = useState({ organizaciones: [], areas: [] })
 
+  const [isInitializing, setIsInitializing] = useState(true) // 1. Nuevo estado
+
   useEffect(() => {
-    if (auditoriaId) cargarDesdeDB(auditoriaId)
-    const fetchHistorial = async () => {
+    const inicializarWizard = async () => {
+      setIsInitializing(true)
+
+      if (auditoriaId) {
+        await cargarAuditoriaPorId(auditoriaId)
+      }
+
+      // 2. Extraer historial del session storage (tu código original)
       try {
         const userStr = sessionStorage.getItem('auth-storage')
         if (userStr) {
           const { state } = JSON.parse(userStr)
           if (state?.user) {
-            const hist = await window.api.getHistorialPredictivo(state.user.id)
-            if (hist) setHistorial(hist)
+
           }
         }
       } catch (error) { console.error('Error cargando historial:', error) }
+      
+      setIsInitializing(false) // 3. ¡Terminamos de cargar!
     }
-    fetchHistorial()
+
+    inicializarWizard()
   }, [auditoriaId])
 
   const avanzar = async (datos) => {
@@ -92,10 +102,19 @@ export default function WizardPage({ auditoriaId, onVolver }) {
     }
   }
 
+  // Si estamos inicializando, mostramos la pantalla de "Generando..."
+  if (isInitializing) {
+    return (
+      <div style={{ height: '100vh', background: 'var(--bg-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Generando...</div>
+      </div>
+    )
+  }
+
   return (
     // CONTENEDOR PRINCIPAL
     <div style={{ height: '100vh', background: 'var(--bg-primary)', display: 'flex', flexDirection: 'column' }}>
-      
+
       {/* HEADER WIZARD */}
       <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border)', padding: '14px 28px', display: 'flex', alignItems: 'center', gap: 16 }}>
         <button onClick={onVolver} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
@@ -115,7 +134,7 @@ export default function WizardPage({ auditoriaId, onVolver }) {
       {/* ÁREA DE CONTENIDO */}
       <div style={{ flex: 1, overflow: 'auto', display: 'flex', justifyContent: 'center', padding: '28px 20px' }}>
         <div style={{ width: '100%', maxWidth: 800 }}>
-          
+
           {/* PESTAÑAS SUPERIORES */}
           <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginBottom: 28, flexWrap: 'wrap' }}>
             {SECCIONES.map((s) => (

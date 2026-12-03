@@ -37,5 +37,13 @@ export const pdfStyles = StyleSheet.create({
   conclusionObj: { fontSize: 9, fontFamily: 'Helvetica-Bold', color: '#1d3a6b', marginBottom: 4, lineHeight: 1.45 },
   conclusionText: { fontSize: 9, color: '#333', lineHeight: 1.6 },
   footer: { position: 'absolute', bottom: 20, left: 44, right: 44, flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: '#e0e0e0', paddingTop: 6 },
-  footerText: { fontSize: 8, color: '#999' }
+  footerText: { fontSize: 8, color: '#999' },
+  
+  // ── NUEVOS ESTILOS PARA EVIDENCIA FOTOGRÁFICA ──
+  damageBlock: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 6, marginBottom: 14, overflow: 'hidden' },
+  damageHeader: { backgroundColor: '#f1f5f9', padding: '8px 12px', borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
+  damageTitle: { fontSize: 10, fontFamily: 'Helvetica-Bold', color: '#1d3a6b' },
+  damageContent: { flexDirection: 'row', padding: 12, gap: 12 },
+  damageTextContainer: { flex: 1 },
+  damageImage: { width: 140, height: 100, objectFit: 'cover', borderRadius: 4, borderWidth: 1, borderColor: '#cbd5e1' }
 })

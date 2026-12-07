@@ -198,7 +198,6 @@ export function Seccion6SeguridadISO({ datos, onSubmit, onBack, isLoading, num }
     r6_6_2_sala_serv: '', r6_6_2_acceso: '', r6_6_2_tipo_ctrl: '', r6_6_2_cctv: '', r6_6_2_ups: '', r6_6_2_sobretension: '', r6_6_2_aire: '', r6_6_2_temp: '', r6_6_2_extintores: '', r6_6_2_conoce_uso: '',
     
     // 6.7 
-    r6_7_antivirus: antivirusCumpleISO ? 'si' : 'no', // Autoevaluado
     r6_7_so_act: '',
     
     // 6.7.1
@@ -206,9 +205,11 @@ export function Seccion6SeguridadISO({ datos, onSubmit, onBack, isLoading, num }
     
     // 6.8
     r6_8_red_segura: '', r6_8_firewall: '', 
-    r6_8_vpn: vpnCumpleISO ? 'si' : 'no', // Autoevaluado
     
-    ...datos
+    ...datos,
+    // Autoevaluados siempre sincronizados con la Sección 5 actual
+    r6_7_antivirus: antivirusCumpleISO ? 'si' : 'no',
+    r6_8_vpn: vpnCumpleISO ? 'si' : 'no'
   })
   
   const [errors, setErrors] = useState({})
@@ -488,19 +489,18 @@ export function Seccion8Conclusiones({ datos, onSubmit, onBack, isLoading, onSho
 
   useEffect(() => {
     const { conclusionesSugeridas } = evaluarAuditoria(datosWizard)
-    setConclusiones(objetivos.map((obj, i) => conclusionesSugeridas[i] || ''))
-  }, [datosWizard, objetivos])
+    const guardadas = Array.isArray(datos.conclusiones) ? datos.conclusiones : []
+    setConclusiones(
+      objetivos.map((_, i) =>
+        guardadas[i] && guardadas[i].trim() ? guardadas[i] : conclusionesSugeridas[i] || ''
+      )
+    )
+  }, [datosWizard, objetivos, datos.conclusiones])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     await onSubmit({ conclusiones, recomendaciones })
     onShowPdf()
-    try {
-      if (datosWizard) {
-        const auditoriaId = useAuditoriaStore.getState().auditoriaActual?.id
-        if (auditoriaId) await window.api.completarAuditoria(auditoriaId)
-      }
-    } catch (err) { console.error('Error completando auditoría:', err) }
   }
 
   return (

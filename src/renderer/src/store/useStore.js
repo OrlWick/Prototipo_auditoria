@@ -178,6 +178,39 @@ export const useAuditoriaStore = create((set, get) => ({
     }
   },
 
+  // Guardar explícitamente el estado actual de la auditoría en Supabase (usado desde Vista Previa)
+  guardarEnNube: async (titulo) => {
+    try {
+      const { auditoriaActual, datosWizard } = get()
+      if (!auditoriaActual?.id) {
+        throw new Error('No hay una auditoría activa seleccionada')
+      }
+
+      const d1 = datosWizard[1] || {}
+      const updatePayload = {
+        titulo: titulo || auditoriaActual.titulo || 'Auditoría TI',
+        datos_wizard: datosWizard
+      }
+      if (d1.organizacion) updatePayload.organizacion = d1.organizacion
+      if (d1.area) updatePayload.area = d1.area
+
+      const { data, error } = await supabase
+        .from('auditorias')
+        .update(updatePayload)
+        .eq('id', auditoriaActual.id)
+        .select()
+        .single()
+
+      if (error) throw error
+
+      set({ auditoriaActual: data })
+      return { success: true, data }
+    } catch (error) {
+      console.error('Error guardando auditoría en la nube:', error.message)
+      return { success: false, error: error.message }
+    }
+  },
+
   // Eliminar auditoría
   eliminarAuditoria: async (id) => {
     try {

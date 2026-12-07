@@ -1,10 +1,9 @@
 import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
-import { join, basename } from 'path'
+import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { writeFileSync, readFileSync } from 'fs' 
-import ExcelJS from 'exceljs'
-import PizZip from 'pizzip' 
+import { writeFileSync, readFileSync, existsSync } from 'fs'
+import PizZip from 'pizzip'
 import Docxtemplater from 'docxtemplater' 
 
 function createWindow() {
@@ -86,9 +85,10 @@ app.whenReady().then(() => {
       const content = readFileSync(templatePath, 'binary')
       const zip = new PizZip(content)
       
-      const doc = new Docxtemplater(zip, { 
-        paragraphLoop: true, 
-        linebreaks: true 
+      const doc = new Docxtemplater(zip, {
+        paragraphLoop: true,
+        linebreaks: true,
+        nullGetter: () => ''
       })
 
       doc.render(datos)
@@ -122,16 +122,22 @@ app.whenReady().then(() => {
     return filePaths?.[0] || null
   })
 
-  // Lector Base64 para el PDF si aún tienes imágenes locales en tránsito
-  ipcMain.handle('leer-imagen-base64', async (event, filePath) => {
+  // Lector Base64 para fotografías locales de evidencia física (Sección 4)
+  ipcMain.handle('leer-imagen-base64', async (_event, filePath) => {
     try {
-      const fs = require('fs')
-      if (!fs.existsSync(filePath)) return null
-      
-      const buffer = fs.readFileSync(filePath)
+      if (!filePath || !existsSync(filePath)) return null
+
+      const buffer = readFileSync(filePath)
       const ext = filePath.split('.').pop().toLowerCase()
-      const mime = ext === 'png' ? 'image/png' : 'image/jpeg'
-      
+      const mimeMap = {
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        webp: 'image/webp',
+        gif: 'image/gif'
+      }
+      const mime = mimeMap[ext] || 'image/jpeg'
+
       return `data:${mime};base64,${buffer.toString('base64')}`
     } catch (error) {
       console.error('Error leyendo imagen:', error)

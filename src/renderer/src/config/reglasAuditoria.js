@@ -39,7 +39,7 @@ export const reglasAuditoria = {
       resultadoGeneralPositivo: 'Uso exclusivo de software con licencias válidas, vigentes las normativas de propiedad intelectual y robusteciendo la seguridad de la información.',
       hallazgosPredeterminados: [
         {
-          campoAsociado: 'tieneLicencias', seccion: 5, valoresInseguros: ['no', 'parcial'], nivel_riesgo: 'Medio',
+          campoAsociado: 'licenciasValidas', seccion: 5, valoresInseguros: ['No', 'no', 'parcial'], nivel_riesgo: 'Medio',
           hallazgo: 'Los programas instalados no tienen licencia legal y activa.',
           efecto: 'El uso de software sin licencia válida puede exponer a la organización a sanciones legales, multas y problemas derivados del incumplimiento de los derechos de propiedad intelectual. Esta situación puede afectar la estabilidad de los sistemas, comprometer la seguridad de la información y generar interrupciones en las operaciones de la organización.',
           criterio: 'A.5.31 Cumplimiento de requisitos legales y contractuales: La norma exige que todos los requisitos legales, estatutarios, regulatorios y contractuales relevantes para la seguridad de la información deben estar explícitamente identificados y mantenerse actualizados.\n\nA.5.32 Evaluación de seguridad de la información: La norma exige que la organización implemente procedimientos adecuados para asegurar el cumplimiento de los requisitos legales y contractuales relacionados con los derechos de propiedad intelectual.',
@@ -392,9 +392,41 @@ export const reglasAuditoria = {
   ]
 }
 
-export function evaluarAuditoria(datosWizard) {
+export function evaluarAuditoria(datosWizard = {}) {
   const resultadosPorArea = []
   const hallazgosGenerados = []
+
+  const d5 = datosWizard[5] || {}
+  const tieneDatosSoftware = Object.keys(d5).length > 0
+
+  // Sincronización dinámica de autoevaluados de Sección 6 con Sección 5
+  const calcularValorRespuesta = (h) => {
+    const datosSeccion = datosWizard[h.seccion] || {}
+
+    if (h.seccion === 5 && h.campoAsociado === 'licenciasValidas') {
+      return datosSeccion.licenciasValidas ?? datosSeccion.tieneLicencias
+    }
+
+    if (h.seccion === 6 && h.campoAsociado === 'r6_7_antivirus' && tieneDatosSoftware) {
+      const tieneAntivirus = Boolean(d5.antivirus && d5.antivirus !== '')
+      const licenciaInvalida =
+        (d5.licenciasValidas === 'No' || d5.licenciasValidas === 'no') &&
+        Array.isArray(d5.programasSinLicencia) &&
+        d5.programasSinLicencia.includes(d5.antivirus)
+      return tieneAntivirus && !licenciaInvalida ? 'si' : 'no'
+    }
+
+    if (h.seccion === 6 && h.campoAsociado === 'r6_8_vpn' && tieneDatosSoftware) {
+      const tieneVpn = Boolean(d5.vpn && d5.vpn !== '' && d5.vpn !== 'No utiliza VPN')
+      const licenciaInvalida =
+        (d5.licenciasValidas === 'No' || d5.licenciasValidas === 'no') &&
+        Array.isArray(d5.programasSinLicencia) &&
+        d5.programasSinLicencia.includes(d5.vpn)
+      return tieneVpn && !licenciaInvalida ? 'si' : 'no'
+    }
+
+    return datosSeccion[h.campoAsociado]
+  }
 
   reglasAuditoria.evaluacionPorArea.forEach((area) => {
     let esConforme = true
@@ -403,17 +435,26 @@ export function evaluarAuditoria(datosWizard) {
 
     // Evaluamos específicamente cada hallazgo mapeado en la zona
     area.hallazgosPredeterminados.forEach((h) => {
-      const datosSeccion = datosWizard[h.seccion] || {}
-      const valorRespuesta = datosSeccion[h.campoAsociado]
+      const valorRespuesta = calcularValorRespuesta(h)
 
       if (valorRespuesta && h.valoresInseguros.includes(valorRespuesta)) {
         esConforme = false
-        
+
+        let problemaTexto = h.hallazgo
+        if (
+          h.seccion === 5 &&
+          h.campoAsociado === 'licenciasValidas' &&
+          Array.isArray(d5.programasSinLicencia) &&
+          d5.programasSinLicencia.length > 0
+        ) {
+          problemaTexto = `Los siguientes programas instalados no cuentan con licencia legal y activa: ${d5.programasSinLicencia.join(', ')}.`
+        }
+
         // Registrar el hallazgo individualmente con TODO el texto detallado
         hallazgosGenerados.push({
           area: area.nombre,
           nivel_riesgo: h.nivel_riesgo.toLowerCase(),
-          problema: h.hallazgo,
+          problema: problemaTexto,
           criterio: h.criterio,
           efecto: h.efecto,
           recomendacion: h.recomendacion

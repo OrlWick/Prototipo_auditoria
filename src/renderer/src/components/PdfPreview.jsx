@@ -7,7 +7,25 @@ import { format } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { evaluarAuditoria } from '../config/reglasAuditoria'
 import { InformePDF } from './pdf/InformePdf'
-import { capitalize, riskColorFor, buildInventarioRows, buildSoftwareRows, buildResumen, arrStr } from './pdf/pdfUtils'
+import {
+  capitalize,
+  formatRisk,
+  riskColorFor,
+  buildInventarioRows,
+  buildInventarioWordSummary,
+  buildSoftwareRows,
+  buildDanosList,
+  buildResumen,
+  buildResumenRiesgosWord
+} from './pdf/pdfUtils'
+
+const formatFechaSegura = (raw) => {
+  if (!raw) return null
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(String(raw)) ? `${raw}T12:00:00` : raw
+  const d = new Date(normalized)
+  if (Number.isNaN(d.getTime())) return null
+  return format(d, "d 'de' MMMM 'del' yyyy", { locale: es })
+}
 
 export default function PdfPreview({
   onVolver,
@@ -16,18 +34,66 @@ export default function PdfPreview({
   esSoloLectura = false
 }) {
   const { datosWizard, auditoriaActual, cargarAuditoriaPorId, guardarEnNube } = useAuditoriaStore()
-  const [guardandoNube, setGuardandoNube] = useState(false) // Nuevo estado
   const { user } = useAuthStore()
-  const [cargando, setCargando] = useState(false)
+  const [guardandoNube, setGuardandoNube] = useState(false)
+  const [cargando, setCargando] = useState(Boolean(esSoloLectura && auditoriaId))
   const [downloading, setDownloading] = useState(false)
+  const [imagenesBase64, setImagenesBase64] = useState({})
 
-  // Carga de datos si es modo solo lectura
+  // Carga de datos desde Supabase si se accede en modo solo lectura desde el Dashboard
   useEffect(() => {
     if (esSoloLectura && auditoriaId) {
       setCargando(true)
       cargarAuditoriaPorId(auditoriaId).finally(() => setCargando(false))
     }
   }, [auditoriaId, esSoloLectura, cargarAuditoriaPorId])
+
+  // Resolución de fotografías locales de Sección 4 a Base64 para Vista Previa y React-PDF
+  useEffect(() => {
+    let cancelado = false
+    const cargarImagenes = async () => {
+      const { equiposDanados } = buildDanosList(datosWizard?.[4] || {})
+      const rutas = [
+        ...new Set(
+          equiposDanados
+            .map((eq) => eq.fotoPath)
+            .filter(
+              (p) =>
+                p &&
+                !p.startsWith('data:') &&
+                !p.startsWith('http://') &&
+                !p.startsWith('https://')
+            )
+        )
+      ]
+
+      if (rutas.length === 0 || !window.api?.leerImagenBase64) return
+
+      const entradas = await Promise.all(
+        rutas.map(async (ruta) => {
+          try {
+            const b64 = await window.api.leerImagenBase64(ruta)
+            return [ruta, b64]
+          } catch {
+            return [ruta, null]
+          }
+        })
+      )
+
+      if (!cancelado) {
+        const mapa = {}
+        entradas.forEach(([ruta, b64]) => {
+          if (b64) mapa[ruta] = b64
+        })
+        setImagenesBase64(mapa)
+      }
+    }
+
+    cargarImagenes()
+    return () => {
+      cancelado = true
+    }
+  }, [datosWizard])
 
   if (esSoloLectura && cargando) {
     return (
@@ -55,19 +121,29 @@ export default function PdfPreview({
     )
   }
 
-  // Extracción y evaluación de datos
+  // Extracción y evaluación de datos (Secciones 1 a 8)
   const d1 = datosWizard[1] || {}
   const d2 = datosWizard[2] || {}
   const d3 = datosWizard[3] || {}
+  const d4 = datosWizard[4] || {}
   const d5 = datosWizard[5] || {}
+  const d7 = datosWizard[7] || {}
   const d8 = datosWizard[8] || {}
 
   const objetivos = d2.objetivos || []
   const evaluacion = evaluarAuditoria(datosWizard)
   const resultados = evaluacion.resultadosPorArea || []
-  const hallazgos = evaluacion.hallazgosGenerados || []
+  const hallazgos =
+    evaluacion.hallazgosGenerados?.length > 0
+      ? evaluacion.hallazgosGenerados
+      : Array.isArray(d7.hallazgos)
+        ? d7.hallazgos
+        : []
   const conclusionesSugeridas = evaluacion.conclusionesSugeridas || []
-  const conclusionesFinal = Array.isArray(d8.conclusiones) && d8.conclusiones.some((c) => c && c.trim()) ? d8.conclusiones : conclusionesSugeridas
+  const conclusionesFinal =
+    Array.isArray(d8.conclusiones) && d8.conclusiones.some((c) => c && c.trim())
+      ? d8.conclusiones
+      : conclusionesSugeridas
 
   const muyAlto = hallazgos.filter((h) => h.nivel_riesgo?.toLowerCase() === 'muy alto').length
   const alto = hallazgos.filter((h) => h.nivel_riesgo?.toLowerCase() === 'alto').length
@@ -76,17 +152,35 @@ export default function PdfPreview({
   const totalAreas = resultados.length
 
   const invRows = buildInventarioRows(d3)
-  const softRows = buildSoftwareRows(d5) 
-  const nivelGlobal = muyAlto > 0 ? 'Crítico' : alto > 0 ? 'Alto' : medio > 0 ? 'Medio' : 'Alto cumplimiento'
-  
-  const fechaPresentacion = capitalize(format(new Date(), "EEEE, d 'de' MMMM 'de' yyyy", { locale: es }))
-  const fechaInicio = auditoriaActual?.fecha_inicio 
-    ? format(new Date(auditoriaActual.fecha_inicio), "d 'de' MMMM 'del' yyyy", { locale: es }) 
-    : d1.fechaProgramada ? format(new Date(d1.fechaProgramada), "d 'de' MMMM 'del' yyyy", { locale: es }) : 'No disponible'
-  const organizacion = d1.organizacion || auditoriaActual?.organizacion || '—'
+  const invWord = buildInventarioWordSummary(d3)
+  const softRows = buildSoftwareRows(d5)
+  const { tieneDanos, equiposDanados, observacionesGenerales } = buildDanosList(d4)
+  const nivelGlobal =
+    muyAlto > 0 ? 'Crítico' : alto > 0 ? 'Alto' : medio > 0 ? 'Medio' : 'Alto cumplimiento'
 
-  // Componente React-PDF referenciado
-  const pdfDoc = <InformePDF datos={datosWizard} auditoria={auditoriaActual} auditorNombre={user?.nombre} />
+  const fechaPresentacion = capitalize(
+    format(new Date(), "EEEE, d 'de' MMMM 'de' yyyy", { locale: es })
+  )
+  const fechaInicio =
+    formatFechaSegura(auditoriaActual?.fecha_inicio) ||
+    formatFechaSegura(auditoriaActual?.fecha_programada) ||
+    formatFechaSegura(d1.fechaProgramada) ||
+    'No disponible'
+  const organizacion = d1.organizacion || auditoriaActual?.organizacion || '—'
+  const areaAuditada = d1.area || auditoriaActual?.area || 'No especificada'
+  const auditorNombreUsuario =
+    user?.user_metadata?.nombre || user?.nombre || user?.email || 'No especificado'
+  const jefeAuditor = d1.auditor || auditorNombreUsuario
+
+  // Componente React-PDF referenciado con toda la data e imágenes Base64
+  const pdfDoc = (
+    <InformePDF
+      datos={datosWizard}
+      auditoria={auditoriaActual}
+      auditorNombre={auditorNombreUsuario}
+      imagenesBase64={imagenesBase64}
+    />
+  )
   const fileName = `informe-${(auditoriaActual?.titulo || 'auditoria').toLowerCase().replace(/\s+/g, '-')}.pdf`
 
   // ── MANEJADORES DE EXPORTACIÓN ─────────────────────────────────────────────
@@ -108,7 +202,7 @@ export default function PdfPreview({
   const handleDownloadWord = async () => {
     try {
       setDownloading(true)
-      
+
       const objetivosFormateados = objetivos.map((obj, i) => ({
         numero: i + 1,
         texto: obj,
@@ -118,42 +212,72 @@ export default function PdfPreview({
       const datosParaWord = {
         titulo: auditoriaActual?.titulo || 'Informe de Auditoría Informática',
         fecha: fechaPresentacion,
-        fechaInicio: fechaInicio, 
+        fechaInicio: fechaInicio,
         organizacion: organizacion,
-        area: d1.area || 'No especificada',
-        auditor: d1.auditor || user?.nombre || 'No especificado',
+        area: areaAuditada,
+        auditor: jefeAuditor,
         nivelGlobal: nivelGlobal,
-        totalEquipos: d3.totalEquipos || '0',
-        tipoEquipos: d3.tipoEquipo || 'No especificado',
-        so: d3.sistemasOperativos || arrStr(d3.soChips) || 'No especificado',
-        ram: arrStr(d3.ram) || 'No especificado',
-        disco: arrStr(d3.discoDuro) || 'No especificado',
-        procesador: arrStr(d3.procesador) || 'No especificado',
-        anoFabricacion: d3.anoFabricacion || 'No especificado',
-        tipoRed: arrStr(d3.tipoRed) || 'No especificado',
-        recomendacionesGenerales: d8.recomendaciones || '',
-        objetivos: objetivosFormateados,
-        resultadosPorArea: resultados.map(r => ({
-           nombre: r.nombre,
-           estado: r.conforme ? 'Conforme' : 'No Conforme',
-           riesgo: r.riesgo,
-           resultadoGeneral: r.resultadoGeneral
+        // Sección 3: Inventario consolidado por lotes
+        totalEquipos: invWord.totalEquipos,
+        tipoEquipos: invWord.tipoEquipos,
+        marca: invWord.marca,
+        so: invWord.so,
+        ram: invWord.ram,
+        disco: invWord.disco,
+        procesador: invWord.procesador,
+        anoFabricacion: invWord.anoFabricacion,
+        tipoRed: invWord.tipoRed,
+        estadoEquipos: invWord.estadoEquipos,
+        inventarioRows: invRows.map(([descripcion, valor]) => ({ descripcion, valor })),
+        // Sección 4: Estado físico y daños
+        tieneEstadoFisico: equiposDanados.length > 0 || Boolean(observacionesGenerales),
+        tieneEquiposDanados: equiposDanados.length > 0,
+        estadoFisicoResumen: tieneDanos
+          ? `Se identificaron ${equiposDanados.length} equipo(s) con daños físicos.`
+          : 'No se registraron daños físicos en los equipos evaluados.',
+        equiposDanados: equiposDanados.map((eq) => ({
+          lote: eq.loteName,
+          equipo: `Equipo #${eq.eqNum}`,
+          descripcion: eq.descripcion
         })),
-        muyAlto, alto, medio, enCumplimiento, totalAreas,
-        resumenRiesgos: `${alto} tienen violaciones de riesgo alto y ${muyAlto} están en estado crítico`,
-        hallazgos: hallazgos.map(h => ({
-            ...h,
-            organizacion: organizacion,
-            // Protegemos todos los campos del hallazgo contra valores vacíos
-            problema: h.problema || 'Problema no especificado.',
-            criterio: h.criterio || 'Criterio no especificado.',
-            efecto: h.efecto || 'Efecto no especificado.',
-            recomendacion: h.recomendacion || 'Sin recomendación específica registrada.'
+        tieneObservacionesFisicas: Boolean(observacionesGenerales),
+        observacionesFisicas: observacionesGenerales || 'Sin observaciones adicionales.',
+        // Sección 5: Software instalado y licencias
+        tieneSoftware: softRows.length > 0,
+        softwareRows: softRows.map(([categoria, programa]) => ({ categoria, programa })),
+        // Sección 2 y 8: Objetivos, conclusiones y recomendaciones
+        recomendacionesGenerales:
+          d8.recomendaciones || 'Sin recomendaciones generales registradas.',
+        objetivos: objetivosFormateados,
+        // Sección 6 y evaluación: Mapa de actividades y métricas
+        resultadosPorArea: resultados.map((r) => ({
+          nombre: r.nombre,
+          estado: r.conforme ? 'Conforme' : 'No Conforme',
+          riesgo: formatRisk(r.riesgo),
+          resultadoGeneral: r.resultadoGeneral
+        })),
+        muyAlto,
+        alto,
+        medio,
+        enCumplimiento,
+        totalAreas,
+        resumenRiesgos: buildResumenRiesgosWord(alto, medio, muyAlto),
+        // Sección 7: Hallazgos detallados
+        hallazgos: hallazgos.map((h) => ({
+          ...h,
+          nombre: h.area || 'Área no especificada',
+          area: h.area || 'Área no especificada',
+          riesgo: formatRisk(h.nivel_riesgo),
+          organizacion: organizacion,
+          problema: h.problema || 'Problema no especificado.',
+          criterio: h.criterio || 'Criterio no especificado.',
+          efecto: h.efecto || 'Efecto no especificado.',
+          recomendacion: h.recomendacion || 'Sin recomendación específica registrada.'
         }))
       }
 
       const result = await window.api.generarWordEditable(datosParaWord)
-      
+
       if (result?.success) {
         alert(`Documento Word guardado exitosamente en:\n${result.path}`)
         if (onBackToDashboard) onBackToDashboard()
@@ -262,21 +386,21 @@ export default function PdfPreview({
               <div>
                 <div style={{ fontSize: 12, color: '#1d3a6b', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Informe Final Auditoría Informática</div>
                 <div style={{ fontSize: 24, fontWeight: 800, color: '#000', marginTop: 6 }}>{auditoriaActual?.titulo || 'Auditoría TI'}</div>
-                <div style={{ marginTop: 6, fontSize: 14, color: '#000' }}>{organizacion} · {d1.area || 'Área no registrada'}</div>
+                <div style={{ marginTop: 6, fontSize: 14, color: '#000' }}>{organizacion} · {areaAuditada}</div>
               </div>
               <div style={{ fontSize: 12, color: '#6b7280', fontWeight: 600, textAlign: 'right', whiteSpace: 'nowrap' }}>{fechaPresentacion}</div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, fontSize: 13, color: '#000', lineHeight: 1.7 }}>
               <div><strong>1. Cliente: </strong> {organizacion}</div>
-              <div><strong>2. Área auditada:</strong> {d1.area || '—'}</div>
+              <div><strong>2. Área auditada:</strong> {areaAuditada}</div>
               <div><strong>3. Fecha de iniciación:</strong> {fechaInicio}</div>
               <div><strong>4. Fecha de presentación:</strong> {fechaPresentacion}</div>
-              <div><strong>5. Jefe Auditor:</strong> {d1.auditor || user?.nombre || '—'}</div>
+              <div><strong>5. Jefe Auditor:</strong> {jefeAuditor}</div>
               <div><strong>Nivel global:</strong> <span style={{ color: '#b91c1c', fontWeight: 700 }}>{nivelGlobal}</span></div>
             </div>
           </motion.div>
 
-                {/* Mapa de actividades */}
+          {/* Mapa de actividades */}
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: 0.1 }} style={{ ...cardStyle, overflow: 'auto' }}>
             <div style={cardTitleStyle}>Mapa de actividades</div>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 720 }}>
@@ -298,8 +422,7 @@ export default function PdfPreview({
                     </td>
                     <td style={tdStyle}>
                       <span style={{ color: riskColorFor(a.riesgo), fontWeight: 700 }}>
-                        {/* Capitalizamos la primera letra de cada palabra del riesgo */}
-                        {a.riesgo ? a.riesgo.split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ') : ''}
+                        {formatRisk(a.riesgo)}
                       </span>
                     </td>
                     <td style={{ ...tdStyle, color: '#000' }}>{a.resultadoGeneral}</td>
@@ -424,6 +547,56 @@ export default function PdfPreview({
               <div style={{ fontSize: 13, color: '#000' }}>No se detectaron hallazgos de seguridad en esta auditoría.</div>
             )}
           </motion.div>
+
+          {/* Evidencia de Estado Físico (Sección 4) */}
+          {(equiposDanados.length > 0 || Boolean(observacionesGenerales)) && (
+            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: 0.22 }} style={cardStyle}>
+              <div style={cardTitleStyle}>Evidencia de estado físico (Daños)</div>
+              {equiposDanados.length > 0 ? (
+                <div style={{ display: 'grid', gap: 12 }}>
+                  {equiposDanados.map((eq) => {
+                    const imgSrc =
+                      imagenesBase64[eq.fotoPath] ||
+                      (eq.fotoPath?.startsWith('data:') || eq.fotoPath?.startsWith('http')
+                        ? eq.fotoPath
+                        : eq.fotoPath
+                          ? `file:///${eq.fotoPath.replace(/\\/g, '/').replace(/^\//, '')}`
+                          : null)
+                    return (
+                      <div key={eq.key} style={{ border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
+                        <div style={{ background: '#f1f5f9', padding: '8px 16px', borderBottom: '1px solid #e2e8f0', fontSize: 13, fontWeight: 700, color: '#1d3a6b' }}>
+                          {eq.loteName} — Equipo #{eq.eqNum}
+                        </div>
+                        <div style={{ padding: '12px 16px', display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                          <div style={{ flex: 1 }}>
+                            <span style={{ fontWeight: 700, color: '#1d3a6b', display: 'block', fontSize: 12, marginBottom: 4 }}>Descripción del daño</span>
+                            <span style={{ fontSize: 13, color: '#000', lineHeight: 1.6 }}>{eq.descripcion}</span>
+                          </div>
+                          {imgSrc && (
+                            <img
+                              src={imgSrc}
+                              alt={`${eq.loteName} Equipo ${eq.eqNum}`}
+                              style={{ width: 140, height: 100, objectFit: 'cover', borderRadius: 8, border: '1px solid #cbd5e1', flexShrink: 0 }}
+                              onError={(e) => { e.currentTarget.style.display = 'none' }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div style={{ fontSize: 13, color: '#000' }}>No se reportaron equipos con daños puntuales por lote.</div>
+              )}
+
+              {Boolean(observacionesGenerales) && (
+                <div style={{ marginTop: 16 }}>
+                  <div style={{ fontWeight: 700, color: '#1d3a6b', fontSize: 12, marginBottom: 4, textTransform: 'uppercase' }}>Observaciones generales de estado físico</div>
+                  <div style={{ fontSize: 13, color: '#000', lineHeight: 1.7 }}>{observacionesGenerales}</div>
+                </div>
+              )}
+            </motion.div>
+          )}
 
           {/* Conclusiones */}
           <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: 0.25 }} style={cardStyle}>
